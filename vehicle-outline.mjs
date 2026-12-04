@@ -46,7 +46,7 @@ export function findVehicleOutline(mask, width, height, categories) {
     if (offsetX > .3 || offsetY > .26) continue;
     const distance = Math.hypot(offsetX, offsetY);
     if (best && (distance > best.distance || (distance === best.distance && count <= best.pixels.length))) continue;
-    best = { bounds: { left, top, right, bottom }, distance, pixels: queue.slice(0, count) };
+    best = { bounds: { left, top, right, bottom }, category, distance, pixels: queue.slice(0, count) };
   }
 
   if (!best) return;
@@ -61,7 +61,7 @@ export function findVehicleOutline(mask, width, height, categories) {
     if (x === 0 || !selected[index - 1]) edges.push([x, y, x, y + 1]);
     if (x === width - 1 || !selected[index + 1]) edges.push([x + 1, y, x + 1, y + 1]);
   }
-  return { bounds: best.bounds, edges };
+  return { bounds: best.bounds, category: best.category, edges };
 }
 
 export function outlineCrop(bounds, width, height, region) {
@@ -74,7 +74,7 @@ export function outlineCrop(bounds, width, height, region) {
   return { x, y, width: right - x, height: bottom - y };
 }
 
-export function createVehicleOutline(video, canvas) {
+export function createVehicleOutline(video, canvas, onTargetChange = () => {}) {
   const input = document.createElement('canvas');
   const sample = input.getContext('2d');
   const drawing = canvas.getContext('2d');
@@ -82,11 +82,13 @@ export function createVehicleOutline(video, canvas) {
   let timer;
   let segmenter;
   let target;
+  let readFrame;
 
   function clear() {
     drawing?.clearRect(0, 0, canvas.width, canvas.height);
     canvas.hidden = true;
     target = undefined;
+    onTargetChange(false);
   }
 
   function stop() {
@@ -94,6 +96,7 @@ export function createVehicleOutline(video, canvas) {
     clearTimeout(timer);
     segmenter?.close();
     segmenter = undefined;
+    readFrame = undefined;
     clear();
   }
 
@@ -117,57 +120,49 @@ export function createVehicleOutline(video, canvas) {
         });
         if (current !== session) { model.close(); return; }
         segmenter = model;
-        const categories = new Set(model.getLabels().flatMap((category, index) =>
-          ['car', 'bus'].includes(category.trim().toLowerCase()) ? [index] : []));
+        const categories = new Map(model.getLabels().flatMap((category, index) => {
+          const label = category.trim().toLowerCase();
+          return ['car', 'bus'].includes(label) ? [[index, label]] : [];
+        }));
         if (!categories.size) { stop(); return; }
+
+        readFrame = () => {
+          const size = viewSize();
+          if (document.hidden || video.readyState < 2 || !size.every(Boolean)) return;
+          const [width, height, videoWidth, videoHeight] = size;
+          const region = cameraCrop(videoWidth, videoHeight, width, height);
+          const factor = 320 / Math.max(width, height);
+          const sampleWidth = Math.max(1, Math.round(width * factor));
+          const sampleHeight = Math.max(1, Math.round(height * factor));
+          if (input.width !== sampleWidth || input.height !== sampleHeight) {
+            input.width = sampleWidth;
+            input.height = sampleHeight;
+          }
+          sample.drawImage(video, region.x, region.y, region.width, region.height, 0, 0, input.width, input.height);
+          const time = performance.now();
+          let frame;
+          model.segmentForVideo(input, time, ({ categoryMask: mask }) => {
+            if (!mask) return;
+            const outlines = findVehicleOutline(mask.getAsUint8Array(), mask.width, mask.height, categories);
+            if (!outlines) return;
+            frame = {
+              ...outlines, time, size, maskWidth: mask.width, maskHeight: mask.height,
+              label: categories.get(outlines.category), crop: outlineCrop(outlines.bounds, mask.width, mask.height, region),
+            };
+          });
+          return frame;
+        };
 
         function detect() {
           if (current !== session) return;
-          const size = viewSize();
-          if (!document.hidden && video.readyState >= 2 && size.every(Boolean)) {
-            const [width, height, videoWidth, videoHeight] = size;
-            const region = cameraCrop(videoWidth, videoHeight, width, height);
-            const factor = 320 / Math.max(width, height);
-            const sampleWidth = Math.max(1, Math.round(width * factor));
-            const sampleHeight = Math.max(1, Math.round(height * factor));
-            if (input.width !== sampleWidth || input.height !== sampleHeight) {
-              input.width = sampleWidth;
-              input.height = sampleHeight;
-            }
-            sample.drawImage(video, region.x, region.y, region.width, region.height, 0, 0, input.width, input.height);
-            const timestamp = performance.now();
-            try {
-              model.segmentForVideo(input, timestamp, ({ categoryMask: mask }) => {
-                clear();
-                if (!mask) return;
-                const outline = findVehicleOutline(mask.getAsUint8Array(), mask.width, mask.height, categories);
-                if (!outline) return;
-
-                if (canvas.width !== width || canvas.height !== height) {
-                  canvas.width = width;
-                  canvas.height = height;
-                }
-                drawing.beginPath();
-                const scaleX = width / mask.width;
-                const scaleY = height / mask.height;
-                for (const [x, y, nextX, nextY] of outline.edges) {
-                  drawing.moveTo(x * scaleX, y * scaleY);
-                  drawing.lineTo(nextX * scaleX, nextY * scaleY);
-                }
-                drawing.strokeStyle = '#fff';
-                drawing.lineCap = 'round';
-                drawing.lineWidth = 2;
-                drawing.shadowColor = '#111827';
-                drawing.shadowBlur = 3;
-                drawing.stroke();
-                canvas.hidden = false;
-                target = { time: timestamp, size, crop: outlineCrop(outline.bounds, mask.width, mask.height, region) };
-              });
-            } catch {
-              stop();
-              return;
-            }
-          } else clear();
+          try {
+            const frame = readFrame();
+            if (frame) draw(frame);
+            else clear();
+          } catch {
+            stop();
+            return;
+          }
           timer = setTimeout(detect, sampleDelay);
         }
 
@@ -178,10 +173,39 @@ export function createVehicleOutline(video, canvas) {
       }
     },
     stop,
+    recognizeVehicle() {
+      try { return readFrame?.()?.label; }
+      catch { return undefined; }
+    },
     getCrop() {
       if (target && performance.now() - target.time < 850 && viewSize().every((value, index) => value === target.size[index])) {
         return target.crop;
       }
     },
   };
+
+  function draw(frame) {
+    const [width, height] = frame.size;
+    if (canvas.width !== width || canvas.height !== height) {
+      canvas.width = width;
+      canvas.height = height;
+    }
+    drawing.clearRect(0, 0, width, height);
+    drawing.beginPath();
+    const scaleX = width / frame.maskWidth;
+    const scaleY = height / frame.maskHeight;
+    for (const [x, y, nextX, nextY] of frame.edges) {
+      drawing.moveTo(x * scaleX, y * scaleY);
+      drawing.lineTo(nextX * scaleX, nextY * scaleY);
+    }
+    drawing.strokeStyle = '#fff';
+    drawing.lineCap = 'round';
+    drawing.lineWidth = 2;
+    drawing.shadowColor = '#111827';
+    drawing.shadowBlur = 3;
+    drawing.stroke();
+    canvas.hidden = false;
+    target = frame;
+    onTargetChange(true);
+  }
 }

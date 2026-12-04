@@ -1,41 +1,56 @@
 import { createVehicleOutline } from './vehicle-outline.mjs';
 
 const video = document.querySelector('#viewfinder');
-const button = document.querySelector('#camera-toggle');
+const identify = document.querySelector('#identify');
+const retry = document.querySelector('#camera-retry');
 const state = document.querySelector('#camera-state');
 const hint = document.querySelector('#hint');
-const outline = createVehicleOutline(video, document.querySelector('#vehicle-outline'));
-const readyMessage = '將車輛放喺取景框中央。車款辨識暫未開放。';
+const result = document.querySelector('#recognition-result');
+const outline = createVehicleOutline(video, document.querySelector('#vehicle-outline'), showTarget);
+const categories = { car: '私家車', bus: '巴士' };
 let stream;
 let request;
+let modelReady = false;
 
-function setLive(live, message) {
-  state.dataset.live = String(live);
-  state.textContent = live ? '即時取景' : '相機未開';
-  button.textContent = live ? '關閉相機' : '開啟相機';
-  button.disabled = false;
-  hint.textContent = message;
+function showTarget(detected) {
+  identify.disabled = !detected;
+  if (!modelReady) return;
+  const message = detected ? '已偵測到車身，撳「識別」睇車輛類別。' : '將車輛放喺取景框中央。';
+  if (hint.textContent !== message) hint.textContent = message;
 }
 
-function stopCamera(message = readyMessage) {
+function setLive(live) {
+  state.dataset.live = String(live);
+  state.textContent = live ? '即時取景' : '相機未開';
+}
+
+function stopCamera(message) {
   request = undefined;
+  modelReady = false;
   outline.stop();
   stream?.getTracks().forEach(track => track.stop());
   stream = undefined;
   video.srcObject = null;
-  setLive(false, message);
+  identify.disabled = true;
+  result.hidden = true;
+  setLive(false);
+  if (message) {
+    hint.textContent = message;
+    retry.hidden = false;
+  }
 }
 
 async function startCamera() {
+  if (request || stream) return;
   if (!navigator.mediaDevices?.getUserMedia) {
-    hint.textContent = '請用 Safari 或 Chrome 開啟 HTTPS 網頁，再試開相機。';
+    hint.textContent = '請用 Safari 或 Chrome 直接開啟網頁，並容許相機權限。';
     return;
   }
 
   const pending = {};
   request = pending;
-  button.disabled = true;
-  button.textContent = '開啟緊相機…';
+  retry.hidden = true;
+  hint.textContent = '正在開啟相機，請容許相機權限。';
   try {
     const current = await navigator.mediaDevices.getUserMedia({
       video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } },
@@ -49,28 +64,36 @@ async function startCamera() {
     stream = current;
     video.srcObject = current;
     current.getVideoTracks()[0]?.addEventListener('ended', () => {
-      if (stream === current) stopCamera('相機已停用，撳掣可以再開。');
+      if (stream === current) stopCamera('相機已停用，可以重試。');
     });
     await video.play();
     if (request !== pending) return;
 
     request = undefined;
-    setLive(true, '正在載入車身輪廓…');
+    setLive(true);
+    hint.textContent = '正在載入車身輪廓…';
     const ready = await outline.start();
     if (stream === current) {
-      hint.textContent = ready ? readyMessage : '暫時載入唔到白線偵測。相機可以繼續用。';
+      modelReady = Boolean(ready);
+      if (modelReady) showTarget(!identify.disabled);
+      else hint.textContent = '暫時載入唔到車身偵測，可以重新載入網頁再試。';
     }
   } catch (error) {
     if (request !== pending) return;
     const message = error.name === 'NotAllowedError'
-      ? '請喺瀏覽器容許相機權限，再撳掣開啟。'
+      ? '請喺瀏覽器容許相機權限，再撳「重試相機」。'
       : '暫時開唔到相機，請確認相機可用再試。';
     stopCamera(message);
   }
 }
 
-button.addEventListener('click', () => {
-  if (stream) stopCamera();
-  else if (!request) void startCamera();
+identify.addEventListener('click', () => {
+  if (identify.disabled) return;
+  const category = categories[outline.recognizeVehicle()];
+  result.textContent = category ? `車輛類別：${category}` : '冇識別到車輛。';
+  result.hidden = false;
 });
+retry.addEventListener('click', startCamera);
 window.addEventListener('pagehide', () => stopCamera());
+window.addEventListener('pageshow', ({ persisted }) => { if (persisted) void startCamera(); });
+void startCamera();

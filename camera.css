@@ -89,7 +89,8 @@ body { margin: 0; overflow: hidden; }
 }
 
 .hint { margin: 0; color: #f0eaff; font-size: .82rem; text-align: center; }
-#camera-toggle { max-width: 22rem; }
+#identify, #camera-retry { max-width: 22rem; }
+.recognition-result { margin: 0; color: var(--ice); font-size: .88rem; font-weight: 710; }
 button {
   min-height: 2.75rem;
   width: 100%;

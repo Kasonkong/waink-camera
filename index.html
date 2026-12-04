@@ -24,8 +24,10 @@
       <div class="scan-frame" aria-hidden="true"><span></span><span></span><span></span><span></span></div>
     </div>
     <div class="bottom">
-      <p id="hint" class="hint" role="status">將車輛放喺取景框中央。車款辨識暫未開放。</p>
-      <button id="camera-toggle" type="button">開啟相機</button>
+      <p id="hint" class="hint" role="status">正在準備相機。車款辨識暫未開放。</p>
+      <p id="recognition-result" class="recognition-result" role="status" hidden></p>
+      <button id="identify" type="button" disabled>識別</button>
+      <button id="camera-retry" type="button" hidden>重試相機</button>
       <noscript>請啟用 JavaScript，再開啟相機。</noscript>
     </div>
   </main>
