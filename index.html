@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#12101b">
+  <title>望尻 · WAiNK</title>
+  <link rel="icon" type="image/png" href="./waink-icon.png">
+  <link rel="stylesheet" href="./camera.css">
+  <script type="module" src="./preview.mjs"></script>
+</head>
+<body>
+  <main class="view">
+    <header class="top">
+      <div class="title">
+        <img class="title-icon" src="./waink-icon.png" width="28" height="28" alt="">
+        <h1>望尻</h1><span>WAiNK</span>
+      </div>
+      <div id="camera-state" class="camera-state" data-live="false">相機未開</div>
+    </header>
+    <div class="camera-stage">
+      <video id="viewfinder" muted playsinline autoplay aria-label="即時相機取景"></video>
+      <canvas id="vehicle-outline" aria-hidden="true" hidden></canvas>
+      <div class="scan-frame" aria-hidden="true"><span></span><span></span><span></span><span></span></div>
+    </div>
+    <div class="bottom">
+      <p id="hint" class="hint" role="status">將車輛放喺取景框中央。車款辨識暫未開放。</p>
+      <button id="camera-toggle" type="button">開啟相機</button>
+      <noscript>請啟用 JavaScript，再開啟相機。</noscript>
+    </div>
+  </main>
+</body>
+</html>
